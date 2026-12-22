@@ -562,7 +562,8 @@ class EpubReaderActivity : AppCompatActivity() {
             val corners = if (s.cameraBar && cameraBar.value.top > 0) (s.cornerRadiusPx(v) / 2).toInt() else 0
             v.setPadding(
                 maxOf(bars.left, cutout.left),
-                (top - cutout.top).coerceAtLeast(0) + margin + corners,
+                // Scrolling text runs right up to the bar instead of being cut off below a blank band.
+                (top - cutout.top).coerceAtLeast(0) + if (scrolling) 0 else margin + corners,
                 maxOf(bars.right, cutout.right),
                 (bars.bottom - cutout.bottom).coerceAtLeast(0) + margin,
             )
