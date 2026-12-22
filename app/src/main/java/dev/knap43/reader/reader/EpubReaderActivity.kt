@@ -449,11 +449,12 @@ class EpubReaderActivity : AppCompatActivity() {
             val s = app.prefs.settings.value
             if (s.cameraBar) {
                 val path = cameraBarPath(canvas.width.toFloat(), canvas.height.toFloat(), cameraBar.value, s.cornerRadiusPx(container))
-                canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = s.theme.background.toInt()
-                    style = Paint.Style.FILL_AND_STROKE
-                    strokeWidth = 4f // also cover the bar's softened edge
-                })
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = s.theme.background.toInt() }
+                canvas.drawPath(path, paint)
+                // Also cover the bar's softened edge. Not FILL_AND_STROKE: that fills the page's hollow too.
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 4f
+                canvas.drawPath(path, paint)
             }
         }
         navigator.addInputListener(pageTurner)
