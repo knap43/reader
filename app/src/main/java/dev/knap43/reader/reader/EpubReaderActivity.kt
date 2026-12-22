@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
@@ -71,6 +72,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
@@ -85,6 +87,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.fragment.app.FragmentContainerView
+import androidx.viewpager.widget.ViewPager
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -106,6 +109,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import org.readium.r2.navigator.R as NavigatorR
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.DecorableNavigator
 import org.readium.r2.navigator.Decoration
@@ -134,6 +138,15 @@ class EpubReaderActivity : AppCompatActivity() {
 
     /** Turns pages on edge taps and keys, in the style chosen in the settings. */
     private lateinit var pageTurner: PageTurner
+
+    /**
+     * Whether the book scrolls instead of being cut into pages. Fixed for the activity's life, which
+     * starts over when the setting changes: Readium can switch by itself, but afterwards no longer
+     * notices a change of chapter.
+     */
+    private var scrolling = false
+    /** Changes chapter when a scrolling book is pulled past the end of one. */
+    private lateinit var chapterPull: ChapterPull
     private val locator = MutableStateFlow<Locator?>(null)
 
     private val navigator: EpubNavigatorFragment
@@ -169,7 +182,7 @@ class EpubReaderActivity : AppCompatActivity() {
     private fun layoutKey(s: ReadingSettings, page: View): String {
         val w = page.width - page.paddingLeft - page.paddingRight
         val h = page.height - page.paddingTop - page.paddingBottom
-        return "${w}x$h ${s.fontScale} ${s.font} ${s.spacing} ${s.hyphenate} ${s.sideMargin}"
+        return "${w}x$h ${s.fontScale} ${s.font} ${s.spacing} ${s.hyphenate} ${s.sideMargin}" + if (scrolling) " scroll" else ""
     }
 
     /** Counts pages anew when the layout changes, or picks up a count saved for it earlier. */
@@ -219,7 +232,8 @@ class EpubReaderActivity : AppCompatActivity() {
 
     private val paginationListener = object : EpubNavigatorFragment.PaginationListener {
         override fun onPageChanged(pageIndex: Int, totalPages: Int, locator: Locator) {
-            chapterScreens.value = locator to totalPages
+            // While scrolling, Readium has no pages and always reports a single one.
+            if (!scrolling) chapterScreens.value = locator to totalPages
             chapterJob?.cancel()
             chapterJob = lifecycleScope.launch { chapter.value = currentChapter(locator) }
             // Each chapter is a document of its own, and needs the script anew.
@@ -362,7 +376,9 @@ class EpubReaderActivity : AppCompatActivity() {
             (function(ids) {
                 return ids.map(function(id, i) {
                     var e = id && document.getElementById(id);
-                    return !e || e.getBoundingClientRect().left < window.innerWidth ? i : -1;
+                    if (!e) return i;
+                    var box = e.getBoundingClientRect();
+                    return ($scrolling ? box.top < window.innerHeight / 2 : box.left < window.innerWidth) ? i : -1;
                 }).filter(function(i) { return i >= 0; }).join(',');
             })($ids);
             """,
@@ -510,6 +526,7 @@ class EpubReaderActivity : AppCompatActivity() {
         bookId = id
         publication = pub
         this.book = book
+        scrolling = app.prefs.settings.value.scroll
 
         val initialLocator = book.position?.let { runCatching { Locator.fromJSON(JSONObject(it)) }.getOrNull() }
         // The fragment factory must be in place before super.onCreate restores fragments.
@@ -578,6 +595,9 @@ class EpubReaderActivity : AppCompatActivity() {
             }
         }
         navigator.addInputListener(pageTurner)
+        pageTurner.hasChapter = { forward -> chapterBeside(forward) != null }
+        pageTurner.openChapter = ::openChapter
+        chapterPull = ChapterPull(container, pageTurner)
         navigator.addInputListener(object : InputListener {
             override fun onTap(event: TapEvent): Boolean {
                 chromeVisible.value = !chromeVisible.value
@@ -627,8 +647,18 @@ class EpubReaderActivity : AppCompatActivity() {
 
         lifecycleScope.launch { positions = publication.positionsByReadingOrder() }
 
-        pageCounter = PageCounter(publication, supportFragmentManager, counterContainer, cacheDir, bookId)
-        container.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> v.post { recountPages(v) } }
+        pageCounter = PageCounter(publication, supportFragmentManager, counterContainer, cacheDir, bookId, scrolling)
+        container.addOnLayoutChangeListener { v, left, _, right, _, oldLeft, _, oldRight, _ ->
+            v.post { recountPages(v) }
+            // Turned on its side, the text flows anew under an unmoved scroll; return to what was being read.
+            if (scrolling && oldRight > oldLeft && right - left != oldRight - oldLeft) {
+                val place = navigator.currentLocator.value
+                lifecycleScope.launch {
+                    delay(REFLOW_MS)
+                    navigator.go(place)
+                }
+            }
+        }
         lifecycleScope.launch {
             @OptIn(FlowPreview::class)
             chapterScreens.filterNotNull().debounce(CORRECTION_DELAY_MS).collect { (loc, screens) -> correctPages(loc, screens) }
@@ -641,7 +671,13 @@ class EpubReaderActivity : AppCompatActivity() {
             var place = navigator.currentLocator.value
             var landed: Locator? = null
             app.prefs.settings.collect { s ->
-                val now = listOf(s.sideMargin, s.verticalMargin, s.cameraBar, s.cornerRadius)
+                if (s.scroll != scrolling) {
+                    recreate()
+                    return@collect
+                }
+                val now = listOf(s.sideMargin, s.verticalMargin, s.cameraBar, s.cornerRadius) +
+                    // One long column shifts much further than a page when its text changes size.
+                    if (scrolling) listOf(s.fontScale, s.font, s.spacing, s.hyphenate) else emptyList()
                 val moved = margins != null && margins != now
                 margins = now
                 if (navigator.currentLocator.value != landed) place = navigator.currentLocator.value
@@ -670,7 +706,27 @@ class EpubReaderActivity : AppCompatActivity() {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN && ::pageTurner.isInitialized && !chromeVisible.value) {
             pageTurner.onTouchDown(ev.x)
         }
+        if (scrolling && ::chapterPull.isInitialized) {
+            return chapterPull.dispatch(ev, selecting = selectionMode != null, pullable = !chromeVisible.value) {
+                super.dispatchTouchEvent(it)
+            }
+        }
         return super.dispatchTouchEvent(ev)
+    }
+
+    private val chapterPager get() = findViewById<ViewPager>(NavigatorR.id.resourcePager)
+
+    /** The reading-order index of the chapter after or before the one showing, if there is one. */
+    private fun chapterBeside(forward: Boolean): Int? {
+        val index = (chapterPager ?: return null).currentItem + if (forward) 1 else -1
+        return index.takeIf { it in publication.readingOrder.indices }
+    }
+
+    private fun openChapter(forward: Boolean): Boolean {
+        val index = chapterBeside(forward) ?: return false
+        // Readium would glide sideways to it; once it is in front, only the place within it is left to find.
+        chapterPager.setCurrentItem(index, false)
+        return navigator.go(publication.locatorAt(index, if (forward) 0.0 else 1.0))
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -747,7 +803,8 @@ class EpubReaderActivity : AppCompatActivity() {
         val chapterName by chapter.collectAsStateWithLifecycle()
         var showNav by remember { mutableStateOf(false) }
         var showSearch by remember { mutableStateOf(false) }
-        var showSettings by remember { mutableStateOf(false) }
+        // Survives the restart that switching between pages and scrolling takes.
+        var showSettings by rememberSaveable { mutableStateOf(false) }
         val marked = remember(annotations.bookmarks, loc, map) { bookmarkHere(annotations.bookmarks, loc) != null }
         val barColor = MaterialTheme.colorScheme.surfaceContainer
 
@@ -842,6 +899,8 @@ class EpubReaderActivity : AppCompatActivity() {
         }
 
         CameraBar(bar, settings)
+
+        if (scrolling) PullHint(chapterPull.pull.value)
 
         if (showNav) {
             val close = { showNav = false; chromeVisible.value = false }
@@ -942,6 +1001,26 @@ class EpubReaderActivity : AppCompatActivity() {
 
         fun intent(context: Context, bookId: String) =
             Intent(context, EpubReaderActivity::class.java).putExtra(EXTRA_BOOK_ID, bookId)
+    }
+}
+
+/** Says what pulling past the edge of a chapter will do. */
+@Composable
+private fun PullHint(pull: ChapterPull.Pull?) {
+    pull ?: return
+    val which = if (pull.forward) "next" else "previous"
+    Box(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp)) {
+        Surface(
+            color = if (pull.armed) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.extraLarge,
+            modifier = Modifier.align(if (pull.forward) Alignment.BottomCenter else Alignment.TopCenter),
+        ) {
+            Text(
+                if (pull.armed) "Release for the $which chapter" else "Pull for the $which chapter",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+            )
+        }
     }
 }
 

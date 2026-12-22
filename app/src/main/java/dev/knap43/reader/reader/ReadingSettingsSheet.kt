@@ -140,14 +140,36 @@ fun ReadingSettingsSheet(
                 SliderRow("Top and bottom", settings.verticalMargin, 0..100) { m -> onChange { it.copy(verticalMargin = m) } }
             }
 
-            Section("Page turns") {
+            Section("Movement") {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    PageTurn.entries.forEachIndexed { i, turn ->
+                    listOf("Pages" to false, "Scroll" to true).forEachIndexed { i, (label, scroll) ->
                         SegmentedButton(
-                            selected = settings.pageTurn == turn,
-                            onClick = { onChange { it.copy(pageTurn = turn) } },
-                            shape = SegmentedButtonDefaults.itemShape(i, PageTurn.entries.size),
-                        ) { Text(turn.label) }
+                            selected = settings.scroll == scroll,
+                            onClick = { onChange { it.copy(scroll = scroll) } },
+                            shape = SegmentedButtonDefaults.itemShape(i, 2),
+                        ) { Text(label) }
+                    }
+                }
+                if (settings.scroll) {
+                    Text(
+                        "Keep pulling at the end of a chapter to open the next.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
+            }
+
+            if (!settings.scroll) {
+                Section("Page turns") {
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        PageTurn.entries.forEachIndexed { i, turn ->
+                            SegmentedButton(
+                                selected = settings.pageTurn == turn,
+                                onClick = { onChange { it.copy(pageTurn = turn) } },
+                                shape = SegmentedButtonDefaults.itemShape(i, PageTurn.entries.size),
+                            ) { Text(turn.label) }
+                        }
                     }
                 }
             }

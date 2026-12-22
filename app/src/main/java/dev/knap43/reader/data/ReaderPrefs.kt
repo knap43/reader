@@ -56,6 +56,8 @@ data class ReadingSettings(
     /** Hide the status and navigation bars while reading. */
     val hideSystemBars: Boolean = false,
     val pageTurn: PageTurn = PageTurn.EINK,
+    /** Scroll through an EPUB's chapters instead of turning pages. */
+    val scroll: Boolean = false,
     /** Cover the status bar and camera cutout with a black bar while reading. */
     val cameraBar: Boolean = true,
     /** Radius in dp of the page's corners under the black bar; null follows the screen's own. */
@@ -83,6 +85,7 @@ data class ReadingSettings(
             lineHeight = spacing.lineHeight,
             hyphens = if (hyphenate) true else null,
             pageMargins = sideMargin.toDouble() / DEFAULT_SIDE_MARGIN,
+            scroll = scroll,
             // Line height, font and hyphenation overrides only apply once publisher styles are off.
             publisherStyles = !custom,
         )
@@ -142,6 +145,7 @@ class ReaderPrefs(context: Context) {
             .putBoolean("pdfNight", next.pdfNight)
             .putBoolean("hideSystemBars", next.hideSystemBars)
             .putString("pageTurn", next.pageTurn.name)
+            .putBoolean("scroll", next.scroll)
             .putBoolean("cameraBar", next.cameraBar)
             .putInt("cornerRadius", next.cornerRadius ?: -1)
             .putBoolean("showPercent", next.showPercent)
@@ -159,6 +163,7 @@ class ReaderPrefs(context: Context) {
         pdfNight = sp.getBoolean("pdfNight", true),
         hideSystemBars = sp.getBoolean("hideSystemBars", false),
         pageTurn = enumOr(sp.getString("pageTurn", null), PageTurn.EINK),
+        scroll = sp.getBoolean("scroll", false),
         cameraBar = sp.getBoolean("cameraBar", true),
         cornerRadius = sp.getInt("cornerRadius", -1).takeIf { it >= 0 },
         showPercent = sp.getBoolean("showPercent", false),

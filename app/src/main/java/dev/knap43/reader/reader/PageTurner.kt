@@ -53,6 +53,9 @@ import kotlin.coroutines.suspendCoroutine
  * To answer a tap quickly, the snapshot is taken as the finger lands rather than
  * when the tap is recognised, and the turn is noticed from the page's own scroll
  * position: Readium reports a new locator only after a 100 ms pause.
+ *
+ * When the book scrolls instead, taps are left alone, keys scroll by a screen, and chapters change
+ * with [changeChapter], always sliding up or down.
  */
 @OptIn(ExperimentalReadiumApi::class)
 internal class PageTurner(
@@ -69,6 +72,14 @@ internal class PageTurner(
 
     /** Paints over whatever in a snapshot isn't part of the page, so that it doesn't move with it. */
     var clean: (Canvas) -> Unit = {}
+
+    /** Opens the chapter after or before this one when scrolling: at its start, or at its end. */
+    var openChapter: (forward: Boolean) -> Boolean = { false }
+    /** Whether there is a chapter after or before this one. */
+    var hasChapter: (forward: Boolean) -> Boolean = { false }
+
+    /** Whether a turn is under way. */
+    val changing get() = busy || running != null
 
     private var running: Animator? = null
     private var busy = false
@@ -114,6 +125,7 @@ internal class PageTurner(
     /** Turns toward the right or left edge of the screen; RTL books turn backward on the right. */
     private fun turn(right: Boolean): Boolean {
         val forward = right == (navigator.overflow.value.readingProgression == ReadingProgression.LTR)
+        if (navigator.overflow.value.scroll) return scrollScreen(forward)
         // Taps landing while a turn is being prepared wait for it rather than turning pages unseen.
         if (busy) {
             queued = right
@@ -168,6 +180,76 @@ internal class PageTurner(
             }
         }
         return true
+    }
+
+    /** Scrolls on or back by most of a screen, or into the next chapter from the edge of this one. */
+    private fun scrollScreen(forward: Boolean): Boolean {
+        if (atChapterEdge(forward)) {
+            if (!changing) {
+                dropSnapshot()
+                changeChapter(forward)
+            }
+        } else {
+            val by = if (forward) SCREEN_STEP else -SCREEN_STEP
+            visibleWebView(page)?.evaluateJavascript("window.scrollBy({ top: window.innerHeight * $by, behavior: 'smooth' })", null)
+        }
+        return true
+    }
+
+    /** Whether a scrolling chapter has no more text in this direction. */
+    fun atChapterEdge(forward: Boolean): Boolean =
+        visibleWebView(page)?.canScrollVertically(if (forward) 1 else -1) == false
+
+    /** Takes the snapshot for [changeChapter] while the page is still in place, before it is pulled. */
+    fun prepareSnapshot() {
+        early = scope.async { shoot() }
+    }
+
+    fun dropSnapshot() {
+        early = null
+    }
+
+    /** Slides the next or previous chapter in from below or above, from wherever the page was pulled to. */
+    fun changeChapter(forward: Boolean) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val pulled = page.translationY
+                val shot = early?.await() ?: if (pulled == 0f) shoot() else null
+                early = null
+                if (shot != null) {
+                    snapshot.setImageBitmap(shot.bitmap)
+                    snapshot.translationY = pulled
+                    snapshot.visibility = View.VISIBLE
+                }
+                val before = navigator.currentLocator.value.href
+                if (!openChapter(forward)) {
+                    hideSnapshot()
+                    page.translationY = 0f
+                    return@launch
+                }
+                // Readium reports the chapter once it has loaded and is in place.
+                withTimeoutOrNull(CHAPTER_TIMEOUT_MS) { navigator.currentLocator.first { it.href != before } }
+                nextFrame()
+                if (shot == null) page.translationY = 0f else slideVertically(forward, pulled)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    private fun slideVertically(forward: Boolean, from: Float) {
+        val h = if (forward) page.height.toFloat() else -page.height.toFloat()
+        page.translationY = from + h
+        play(AnimatorSet().apply {
+            playTogether(
+                ObjectAnimator.ofFloat(snapshot, View.TRANSLATION_Y, from, -h),
+                ObjectAnimator.ofFloat(page, View.TRANSLATION_Y, from + h, 0f),
+            )
+            duration = CHAPTER_MS
+            interpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
+        })
     }
 
     /** Where the reader is: which chapter's page is in front, and how far it is scrolled. */
@@ -226,6 +308,7 @@ internal class PageTurner(
         animator.addListener(object : AnimatorListenerAdapter() {
             override fun onAnimationEnd(animation: Animator) {
                 page.translationX = 0f
+                page.translationY = 0f
                 hideSnapshot()
                 if (running === animation) running = null
             }
@@ -237,6 +320,7 @@ internal class PageTurner(
     private fun hideSnapshot() {
         snapshot.visibility = View.GONE
         snapshot.translationX = 0f
+        snapshot.translationY = 0f
         snapshot.alpha = 1f
         snapshot.setImageDrawable(null)
     }
@@ -277,6 +361,10 @@ internal class PageTurner(
         const val SETTLE_TIMEOUT_MS = 400L
         const val SHOT_LIFE_MS = 1_000L
         const val SLIDE_MS = 220L
+        const val CHAPTER_MS = 320L
+        const val CHAPTER_TIMEOUT_MS = 1_500L
+        /** How much of the screen a key scrolls by; the rest stays as an overlap to find one's place. */
+        const val SCREEN_STEP = 0.9
         const val FADE_MS = 200L
         const val INK_MS = 300L
 

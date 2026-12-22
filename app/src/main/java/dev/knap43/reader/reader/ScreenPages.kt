@@ -31,7 +31,7 @@ import kotlin.math.floor
  * The book's screen pages at one layout: how many screens each reading-order resource fills.
  * Pages are numbered from 1 across the whole book.
  */
-internal class PageMap(val counts: List<Int>) {
+internal class PageMap(val counts: List<Int>, private val scrolling: Boolean = false) {
     private val starts = counts.runningFold(0) { sum, n -> sum + n }
 
     val total get() = starts.last()
@@ -40,7 +40,8 @@ internal class PageMap(val counts: List<Int>) {
     fun pageOf(index: Int, progression: Double): Int {
         val n = counts[index]
         // A screen's own locator sits exactly on k/n; the nudge keeps float error from flooring it to k-1.
-        val screen = floor(progression * n + 1e-6).toInt().coerceIn(0, n - 1)
+        // Scrolling stops on whole pixels, which can fall a little further short.
+        val screen = floor(progression * n + if (scrolling) 1e-2 else 1e-6).toInt().coerceIn(0, n - 1)
         return starts[index] + screen + 1
     }
 
@@ -51,7 +52,7 @@ internal class PageMap(val counts: List<Int>) {
         return index to (p - starts[index]).toDouble() / counts[index]
     }
 
-    fun withCount(index: Int, count: Int) = PageMap(counts.toMutableList().also { it[index] = count })
+    fun withCount(index: Int, count: Int) = PageMap(counts.toMutableList().also { it[index] = count }, scrolling)
 }
 
 /**
@@ -67,6 +68,8 @@ internal class PageCounter(
     private val container: FragmentContainerView,
     private val cacheDir: File,
     private val bookId: String,
+    /** Chapters scroll rather than being cut into pages; a page is then a screen's height of text. */
+    private val scrolling: Boolean,
 ) {
     private val reflowable = publication.metadata.presentation.layout != EpubLayout.FIXED
 
@@ -84,7 +87,7 @@ internal class PageCounter(
     fun cached(key: String): PageMap? = runCatching {
         val all = JSONObject(cacheFile.readText())
         val counts = all.getJSONArray(key)
-        PageMap(List(counts.length()) { counts.getInt(it) }).takeIf { it.counts.size == publication.readingOrder.size }
+        PageMap(List(counts.length()) { counts.getInt(it) }, scrolling).takeIf { it.counts.size == publication.readingOrder.size }
     }.getOrNull()
 
     fun save(key: String, map: PageMap) {
@@ -119,7 +122,7 @@ internal class PageCounter(
                 // A chapter that never settles is estimated from the screens per position counted so far.
                 ?: estimate(counts.subList(0, i), positions.take(i).map { it.size }, positions.getOrNull(i)?.size ?: 1)
         }
-        return PageMap(counts)
+        return PageMap(counts, scrolling)
     }
 
     private fun estimate(counted: List<Int>, sizes: List<Int>, size: Int): Int {
@@ -167,7 +170,7 @@ internal class PageCounter(
      * Null if it timed out; empty if the chapter has no page to run in yet.
      */
     private suspend fun evaluate(nav: EpubNavigatorFragment): String? {
-        val call = scripts.async { nav.evaluateJavascript(MEASURE_SCRIPT) }
+        val call = scripts.async { nav.evaluateJavascript(if (scrolling) MEASURE_SCROLL_SCRIPT else MEASURE_SCRIPT) }
         return withTimeoutOrNull(SCRIPT_TIMEOUT_MS) { call.await().orEmpty() }?.trim('"')
     }
 
@@ -192,6 +195,15 @@ internal class PageCounter(
             (function() {
                 var ready = document.readyState === 'complete' && (!document.fonts || document.fonts.status === 'loaded');
                 var n = Math.max(1, Math.round(document.scrollingElement.scrollWidth / window.innerWidth));
+                return (ready ? 'ready:' : 'busy:') + n;
+            })();
+        """
+
+        /** Whole screens of height, rounded down: the scroll stops a screen short of the end, and must still reach the last page. */
+        private const val MEASURE_SCROLL_SCRIPT = """
+            (function() {
+                var ready = document.readyState === 'complete' && (!document.fonts || document.fonts.status === 'loaded');
+                var n = Math.max(1, Math.floor(document.scrollingElement.scrollHeight / window.innerHeight + 0.01));
                 return (ready ? 'ready:' : 'busy:') + n;
             })();
         """
