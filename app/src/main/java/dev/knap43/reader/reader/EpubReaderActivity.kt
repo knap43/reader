@@ -216,6 +216,8 @@ class EpubReaderActivity : AppCompatActivity() {
     private val paginationListener = object : EpubNavigatorFragment.PaginationListener {
         override fun onPageChanged(pageIndex: Int, totalPages: Int, locator: Locator) {
             chapterScreens.value = locator to totalPages
+            // Each chapter is a document of its own, and needs the script anew.
+            holdPageWhileSelecting()
         }
     }
 
@@ -405,9 +407,14 @@ class EpubReaderActivity : AppCompatActivity() {
         }
     }
 
+    private fun holdPageWhileSelecting() {
+        lifecycleScope.launch { navigator.evaluateJavascript(SELECTION_LOCK_SCRIPT) }
+    }
+
     private fun selecting(mode: ActionMode?) {
         selectionMode = mode
         dropSelection.isEnabled = mode != null
+        if (mode != null) holdPageWhileSelecting()
         handleJob?.cancel()
         if (mode == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         // Beside a line's first or last word, a selection handle lies in the strip where Android's back
