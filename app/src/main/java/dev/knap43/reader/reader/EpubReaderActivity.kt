@@ -557,13 +557,13 @@ class EpubReaderActivity : AppCompatActivity() {
             // The black bar hides the status bar but still takes its space.
             val top = if (s.cameraBar) maxOf(bars.top, cameraBar.value.top) else bars.top
             val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-            val margin = (s.verticalMargin * resources.displayMetrics.density / (if (landscape) 2 else 1)).toInt()
+            // Scrolling text runs the whole height instead of being cut off at blank bands.
+            val margin = if (scrolling) 0 else (s.verticalMargin * resources.displayMetrics.density / (if (landscape) 2 else 1)).toInt()
             // Text right under the bar would crowd its rounded corners, so it starts a little lower.
-            val corners = if (s.cameraBar && cameraBar.value.top > 0) (s.cornerRadiusPx(v) / 2).toInt() else 0
+            val corners = if (!scrolling && s.cameraBar && cameraBar.value.top > 0) (s.cornerRadiusPx(v) / 2).toInt() else 0
             v.setPadding(
                 maxOf(bars.left, cutout.left),
-                // Scrolling text runs right up to the bar instead of being cut off below a blank band.
-                (top - cutout.top).coerceAtLeast(0) + if (scrolling) 0 else margin + corners,
+                (top - cutout.top).coerceAtLeast(0) + margin + corners,
                 maxOf(bars.right, cutout.right),
                 (bars.bottom - cutout.bottom).coerceAtLeast(0) + margin,
             )

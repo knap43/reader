@@ -137,7 +137,9 @@ fun ReadingSettingsSheet(
 
             Section("Margins") {
                 SliderRow("Left and right", settings.sideMargin, 0..60) { m -> onChange { it.copy(sideMargin = m) } }
-                SliderRow(if (settings.scroll) "Bottom" else "Top and bottom", settings.verticalMargin, 0..100) { m -> onChange { it.copy(verticalMargin = m) } }
+                if (!settings.scroll) {
+                    SliderRow("Top and bottom", settings.verticalMargin, 0..100) { m -> onChange { it.copy(verticalMargin = m) } }
+                }
             }
 
             Section("Movement") {
