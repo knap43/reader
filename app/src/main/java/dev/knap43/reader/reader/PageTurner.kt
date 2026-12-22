@@ -4,15 +4,19 @@ import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import android.view.View
 import android.view.Window
+import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
 import android.widget.ImageView
+import dev.knap43.reader.data.PageTurn
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -28,14 +32,14 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
 /**
- * Turns pages on edge taps and arrow/space keys, optionally with a slide.
+ * Turns pages on edge taps and arrow/space keys, optionally with a slide or an e-ink fade.
  *
  * Readium's own `animated` flag only animates turns that cross into another
  * chapter: within a chapter, a tap moves the page instantly (only swipes glide).
- * So the slide is drawn here instead: a snapshot of the current page is laid
+ * So the animation is drawn here instead: a snapshot of the current page is laid
  * over the reader, the page is turned at once underneath, and then the snapshot
- * slides out while the new page slides in. Every turn looks the same, in or
- * across chapters.
+ * slides out while the new page slides in, or fades away over it. Every turn
+ * looks the same, in or across chapters.
  */
 @OptIn(ExperimentalReadiumApi::class)
 internal class PageTurner(
@@ -48,8 +52,10 @@ internal class PageTurner(
     private val scope: CoroutineScope,
 ) : InputListener {
 
-    /** Slide pages when turning them; off turns them at once. */
-    var animated = false
+    var style = PageTurn.INSTANT
+
+    /** Paints over whatever in a snapshot isn't part of the page, so that it doesn't move with it. */
+    var clean: (Canvas) -> Unit = {}
 
     private var running: Animator? = null
     private var busy = false
@@ -80,11 +86,11 @@ internal class PageTurner(
     /** Turns toward the right or left edge of the screen; RTL books turn backward on the right. */
     private fun turn(right: Boolean): Boolean {
         val forward = right == (navigator.overflow.value.readingProgression == ReadingProgression.LTR)
-        // Finish a slide still in progress, so rapid taps never queue up.
+        // Finish an animation still in progress, so rapid taps never queue up.
         running?.end()
         // Taps landing while a turn is being prepared are absorbed rather than turning pages unseen.
         if (busy) return true
-        if (!animated || page.width == 0 || page.height == 0) {
+        if (style == PageTurn.INSTANT || page.width == 0 || page.height == 0) {
             return go(forward)
         }
         busy = true
@@ -96,7 +102,9 @@ internal class PageTurner(
                     return@launch
                 }
                 snapshot.setImageBitmap(shot)
+                clean(Canvas(shot))
                 snapshot.translationX = 0f
+                snapshot.alpha = 1f
                 snapshot.visibility = View.VISIBLE
                 val before = navigator.currentLocator.value
                 if (!go(forward)) {
@@ -107,7 +115,7 @@ internal class PageTurner(
                 withTimeoutOrNull(SETTLE_TIMEOUT_MS) { navigator.currentLocator.first { it != before } }
                 nextFrame()
                 nextFrame()
-                slide(right)
+                if (style == PageTurn.EINK) fade() else slide(right)
             } finally {
                 busy = false
             }
@@ -129,21 +137,41 @@ internal class PageTurner(
             )
             duration = SLIDE_MS
             interpolator = PathInterpolator(0.4f, 0f, 0.2f, 1f)
-            addListener(object : AnimatorListenerAdapter() {
-                override fun onAnimationEnd(animation: Animator) {
-                    page.translationX = 0f
-                    hideSnapshot()
-                    if (running === animation) running = null
-                }
-            })
         }
-        running = set
-        set.start()
+        play(set)
+    }
+
+    /**
+     * Mimics an e-ink panel's partial refresh: the ink moves in a few visible steps rather than
+     * smoothly, and a faint ghost of the old page lingers before it clears.
+     */
+    private fun fade() {
+        play(ValueAnimator.ofFloat(0f, FADE_MS.toFloat()).apply {
+            duration = FADE_MS
+            interpolator = LinearInterpolator()
+            addUpdateListener {
+                val at = it.animatedValue as Float
+                snapshot.alpha = FADE_STEPS.last { (from, _) -> at >= from }.second
+            }
+        })
+    }
+
+    private fun play(animator: Animator) {
+        animator.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                page.translationX = 0f
+                hideSnapshot()
+                if (running === animation) running = null
+            }
+        })
+        running = animator
+        animator.start()
     }
 
     private fun hideSnapshot() {
         snapshot.visibility = View.GONE
         snapshot.translationX = 0f
+        snapshot.alpha = 1f
         snapshot.setImageDrawable(null)
     }
 
@@ -169,5 +197,9 @@ internal class PageTurner(
         const val EDGE_MIN_PX = 80f
         const val SETTLE_TIMEOUT_MS = 400L
         const val SLIDE_MS = 280L
+        const val FADE_MS = 480L
+
+        /** How much of the old page still shows, from each moment (ms) of an e-ink turn. */
+        val FADE_STEPS = listOf(0f to 0.78f, 50f to 0.55f, 100f to 0.34f, 150f to 0.2f, 220f to 0.13f, 350f to 0.06f)
     }
 }

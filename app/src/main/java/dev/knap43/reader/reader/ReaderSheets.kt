@@ -97,6 +97,7 @@ fun NavigationSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
+        KeepSystemBars()
         Column(Modifier.fillMaxHeight(0.85f).navigationBarsPadding()) {
             PrimaryTabRow(selectedTabIndex = tab.ordinal, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                 NavTab.entries.forEach { t ->
@@ -256,6 +257,7 @@ fun SearchSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
+        KeepSystemBars()
         Column(Modifier.fillMaxHeight(0.85f).navigationBarsPadding().imePadding()) {
             OutlinedTextField(
                 value = query,
@@ -342,6 +344,7 @@ fun HighlightDialog(
             { Text(highlight.chapter, maxLines = 2, overflow = TextOverflow.Ellipsis) }
         } else null,
         text = {
+            KeepSystemBars()
             Text(
                 "“${highlight.text.trim()}”",
                 fontFamily = FontFamily.Serif,

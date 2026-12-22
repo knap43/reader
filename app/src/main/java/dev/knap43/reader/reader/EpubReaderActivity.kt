@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.graphics.Paint
 import android.os.Bundle
 import android.view.ActionMode
 import android.view.Menu
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -68,6 +70,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
 import androidx.core.view.OnApplyWindowInsetsListener
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -116,7 +119,10 @@ class EpubReaderActivity : AppCompatActivity() {
 
     private val chromeVisible = mutableStateOf(false)
 
-    /** Turns pages on edge taps and keys, sliding them when that's switched on. */
+    /** The edges the black camera bar covers when it's switched on. */
+    private val cameraBar = mutableStateOf(Insets.NONE)
+
+    /** Turns pages on edge taps and keys, in the style chosen in the settings. */
     private lateinit var pageTurner: PageTurner
     private val locator = MutableStateFlow<Locator?>(null)
 
@@ -416,9 +422,12 @@ class EpubReaderActivity : AppCompatActivity() {
         val padForBars = OnApplyWindowInsetsListener { v, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
+            cameraBar.value = insets.cameraBar()
+            // The black bar hides the status bar but still takes its space.
+            val top = if (app.prefs.settings.value.cameraBar) maxOf(bars.top, cameraBar.value.top) else bars.top
             v.setPadding(
                 maxOf(bars.left, cutout.left),
-                (bars.top - cutout.top).coerceAtLeast(0),
+                (top - cutout.top).coerceAtLeast(0),
                 maxOf(bars.right, cutout.right),
                 (bars.bottom - cutout.bottom).coerceAtLeast(0),
             )
@@ -435,6 +444,18 @@ class EpubReaderActivity : AppCompatActivity() {
 
         // Edge taps turn pages; a tap anywhere else shows or hides the reading chrome.
         pageTurner = PageTurner(window, navigator, container, findViewById<ImageView>(R.id.turn_snapshot), lifecycleScope)
+        pageTurner.clean = { canvas ->
+            // The bar stays put while pages move, so the snapshot gets plain page colour in its place.
+            val s = app.prefs.settings.value
+            if (s.cameraBar) {
+                val path = cameraBarPath(canvas.width.toFloat(), canvas.height.toFloat(), cameraBar.value, s.cornerRadiusPx(container))
+                canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = s.theme.background.toInt()
+                    style = Paint.Style.FILL_AND_STROKE
+                    strokeWidth = 4f // also cover the bar's softened edge
+                })
+            }
+        }
         navigator.addInputListener(pageTurner)
         navigator.addInputListener(object : InputListener {
             override fun onTap(event: TapEvent): Boolean {
@@ -495,9 +516,10 @@ class EpubReaderActivity : AppCompatActivity() {
         lifecycleScope.launch {
             app.prefs.settings.collect { s ->
                 navigator.submitPreferences(s.toEpubPreferences())
-                applyPageTheme(s.theme)
-                window.setSystemBarsHidden(s.hideSystemBars)
-                pageTurner.animated = s.animatePageTurns
+                applyPageTheme(s)
+                window.applySystemBars(s)
+                pageTurner.style = s.pageTurn
+                ViewCompat.requestApplyInsets(container)
                 recountPages(container)
             }
         }
@@ -510,13 +532,14 @@ class EpubReaderActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // Dialogs and sheets can bring the bars back; hide them again on return.
-        if (hasFocus && ::bookId.isInitialized) window.setSystemBarsHidden(readerApp.prefs.settings.value.hideSystemBars)
+        if (hasFocus && ::bookId.isInitialized) window.applySystemBars(readerApp.prefs.settings.value)
     }
 
-    private fun applyPageTheme(theme: PageTheme) {
+    private fun applyPageTheme(settings: ReadingSettings) {
+        val theme = settings.theme
         findViewById<View>(R.id.root).setBackgroundColor(theme.background.toInt())
         WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = theme.isLight
+            isAppearanceLightStatusBars = theme.isLight && !settings.cameraBar
             isAppearanceLightNavigationBars = theme.isLight
         }
     }
@@ -583,7 +606,8 @@ class EpubReaderActivity : AppCompatActivity() {
         val marked = remember(annotations.bookmarks, loc, map) { bookmarkHere(annotations.bookmarks, loc) != null }
         val barColor = MaterialTheme.colorScheme.surfaceContainer
 
-        Box(Modifier.fillMaxSize()) {
+        val bar = if (settings.cameraBar) cameraBar.value else Insets.NONE
+        Box(Modifier.fillMaxSize().padding(bar.toPadding())) {
             AnimatedVisibility(
                 visible = visible,
                 enter = slideInVertically { -it } + fadeIn(),
@@ -617,6 +641,7 @@ class EpubReaderActivity : AppCompatActivity() {
                         IconButton(onClick = { showSettings = true }) { Icon(Icons.Rounded.TextFields, "Reading settings") }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(containerColor = barColor),
+                    windowInsets = if (settings.cameraBar) WindowInsets(0) else TopAppBarDefaults.windowInsets,
                 )
             }
 
@@ -668,6 +693,8 @@ class EpubReaderActivity : AppCompatActivity() {
                 }
             }
         }
+
+        CameraBar(bar, settings)
 
         if (showNav) {
             val close = { showNav = false; chromeVisible.value = false }

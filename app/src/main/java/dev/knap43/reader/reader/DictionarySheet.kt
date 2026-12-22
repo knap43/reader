@@ -42,6 +42,7 @@ fun DictionarySheet(query: String, onDismiss: () -> Unit) {
     val shown = Dictionary.normalize(query) ?: query.trim()
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        KeepSystemBars()
         val list = entries
         when {
             list == null -> Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {

@@ -29,6 +29,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,12 +37,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.knap43.reader.data.FontChoice
 import dev.knap43.reader.data.PageTheme
+import dev.knap43.reader.data.PageTurn
 import dev.knap43.reader.data.ReadingSettings
 import dev.knap43.reader.data.Spacing
 import kotlin.math.roundToInt
@@ -54,6 +57,7 @@ fun ReadingSettingsSheet(
     onDismiss: () -> Unit,
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+        KeepSystemBars()
         Column(
             Modifier.verticalScroll(rememberScrollState())
                 .navigationBarsPadding().padding(horizontal = 24.dp).padding(bottom = 24.dp),
@@ -127,17 +131,43 @@ fun ReadingSettingsSheet(
                 }
             }
 
+            Section("Page turns") {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    PageTurn.entries.forEachIndexed { i, turn ->
+                        SegmentedButton(
+                            selected = settings.pageTurn == turn,
+                            onClick = { onChange { it.copy(pageTurn = turn) } },
+                            shape = SegmentedButtonDefaults.itemShape(i, PageTurn.entries.size),
+                        ) { Text(turn.label) }
+                    }
+                }
+            }
+
             Section("Reading") {
+                SwitchRow(
+                    title = "Black bar over the camera",
+                    subtitle = "Covers the status bar too, curved like the screen",
+                    checked = settings.cameraBar,
+                ) { on -> onChange { it.copy(cameraBar = on) } }
+                if (settings.cameraBar) {
+                    val view = LocalView.current
+                    val radius = settings.cornerRadiusPx(view) / view.resources.displayMetrics.density
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Curve", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(end = 16.dp))
+                        Slider(
+                            value = radius,
+                            onValueChange = { r -> onChange { it.copy(cornerRadius = r.roundToInt()) } },
+                            valueRange = 0f..64f,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("${radius.roundToInt()}", modifier = Modifier.padding(start = 12.dp))
+                    }
+                }
                 SwitchRow(
                     title = "Hide status and navigation bars",
                     subtitle = "Swipe from an edge to see them",
                     checked = settings.hideSystemBars,
                 ) { on -> onChange { it.copy(hideSystemBars = on) } }
-                SwitchRow(
-                    title = "Animate page turns",
-                    subtitle = "Pages slide when you tap an edge",
-                    checked = settings.animatePageTurns,
-                ) { on -> onChange { it.copy(animatePageTurns = on) } }
                 SwitchRow(
                     title = "Hyphenate words",
                     subtitle = "Break long words at line ends",

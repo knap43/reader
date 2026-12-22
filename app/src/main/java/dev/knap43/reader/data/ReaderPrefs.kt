@@ -30,6 +30,13 @@ enum class Spacing(val label: String, val lineHeight: Double?) {
     AIRY("Airy", 1.85),
 }
 
+/** How an EPUB page gives way to the next on a tap or key. */
+enum class PageTurn(val label: String) {
+    INSTANT("Instant"),
+    SLIDE("Slide"),
+    EINK("E-ink"),
+}
+
 /** Screen orientation for a PDF, remembered per document. */
 enum class PdfOrientation(val label: String, val activityValue: Int) {
     AUTO("Auto-rotate", ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED),
@@ -47,8 +54,11 @@ data class ReadingSettings(
     val pdfNight: Boolean = true,
     /** Hide the status and navigation bars while reading. */
     val hideSystemBars: Boolean = false,
-    /** Slide EPUB pages when turning them with taps or keys. */
-    val animatePageTurns: Boolean = false,
+    val pageTurn: PageTurn = PageTurn.EINK,
+    /** Cover the status bar and camera cutout with a black bar while reading. */
+    val cameraBar: Boolean = true,
+    /** Radius in dp of the page's corners under the black bar; null follows the screen's own. */
+    val cornerRadius: Int? = null,
     /** Break long words across lines in EPUBs, in the book's own language. */
     val hyphenate: Boolean = false,
 ) {
@@ -117,7 +127,9 @@ class ReaderPrefs(context: Context) {
             .putString("spacing", next.spacing.name)
             .putBoolean("pdfNight", next.pdfNight)
             .putBoolean("hideSystemBars", next.hideSystemBars)
-            .putBoolean("animatePageTurns", next.animatePageTurns)
+            .putString("pageTurn", next.pageTurn.name)
+            .putBoolean("cameraBar", next.cameraBar)
+            .putInt("cornerRadius", next.cornerRadius ?: -1)
             .putBoolean("hyphenate", next.hyphenate)
             .apply()
     }
@@ -129,7 +141,9 @@ class ReaderPrefs(context: Context) {
         spacing = enumOr(sp.getString("spacing", null), Spacing.ORIGINAL),
         pdfNight = sp.getBoolean("pdfNight", true),
         hideSystemBars = sp.getBoolean("hideSystemBars", false),
-        animatePageTurns = sp.getBoolean("animatePageTurns", false),
+        pageTurn = enumOr(sp.getString("pageTurn", null), PageTurn.EINK),
+        cameraBar = sp.getBoolean("cameraBar", true),
+        cornerRadius = sp.getInt("cornerRadius", -1).takeIf { it >= 0 },
         hyphenate = sp.getBoolean("hyphenate", false),
     )
 

@@ -63,6 +63,7 @@ import androidx.compose.material.icons.rounded.ScreenRotation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.StayCurrentLandscape
 import androidx.compose.material.icons.rounded.StayCurrentPortrait
+import androidx.compose.material.icons.rounded.VideoLabel
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -111,6 +112,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -199,6 +202,9 @@ class PdfReaderActivity : ComponentActivity() {
     private val vm: PdfViewModel by viewModels()
     private var orientation by mutableStateOf(PdfOrientation.AUTO)
 
+    /** The edges the black camera bar covers when it's switched on. */
+    private var cameraBar by mutableStateOf(Insets.NONE)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -216,6 +222,10 @@ class PdfReaderActivity : ComponentActivity() {
         vm.load(book.uri, id)
         val startPage = book.position?.toIntOrNull() ?: 0
 
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { _, insets ->
+            cameraBar = insets.cameraBar()
+            insets
+        }
         setContent {
             AppTheme {
                 val doc by vm.document.collectAsStateWithLifecycle()
@@ -240,7 +250,7 @@ class PdfReaderActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         // Dialogs can bring the bars back; hide them again on return.
-        if (hasFocus) window.setSystemBarsHidden(readerApp.prefs.settings.value.hideSystemBars)
+        if (hasFocus) window.applySystemBars(readerApp.prefs.settings.value)
     }
 
     private fun copy(text: String) {
@@ -303,7 +313,8 @@ class PdfReaderActivity : ComponentActivity() {
         }
 
         val night = settings.pdfNight
-        LaunchedEffect(settings.hideSystemBars) { window.setSystemBarsHidden(settings.hideSystemBars) }
+        LaunchedEffect(settings.hideSystemBars, settings.cameraBar) { window.applySystemBars(settings) }
+        val bar = if (settings.cameraBar) cameraBar else Insets.NONE
         val pageFilter = remember(night) { if (night) ColorFilter.colorMatrix(NightMatrix) else null }
         val gutter = if (night) Color(0xFF0B0907) else MaterialTheme.colorScheme.surfaceContainerLowest
         val bookmarkHere = annotations.bookmarks.firstOrNull { it.position.toIntOrNull() == currentPage }
@@ -317,6 +328,7 @@ class PdfReaderActivity : ComponentActivity() {
             Modifier
                 .fillMaxSize()
                 .background(gutter)
+                .padding(bar.toPadding())
                 .onGloballyPositioned { rootCoords = it }
                 .pointerInput(Unit) {
                     // Two-finger pinch zooms and pans; single-finger drags are left to the list.
@@ -371,7 +383,7 @@ class PdfReaderActivity : ComponentActivity() {
             LazyColumn(
                 state = listState,
                 contentPadding = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues().let {
-                    PaddingValues(top = it.calculateTopPadding() + 8.dp, bottom = it.calculateBottomPadding() + 8.dp)
+                    PaddingValues(top = (if (settings.cameraBar) 0.dp else it.calculateTopPadding()) + 8.dp, bottom = it.calculateBottomPadding() + 8.dp)
                 },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier
@@ -468,6 +480,14 @@ class PdfReaderActivity : ComponentActivity() {
                                 },
                             )
                             DropdownMenuItem(
+                                text = { Text(if (settings.cameraBar) "Uncover the camera" else "Black bar over the camera") },
+                                leadingIcon = { Icon(Icons.Rounded.VideoLabel, null) },
+                                onClick = {
+                                    showMenu = false
+                                    app.prefs.update { it.copy(cameraBar = !it.cameraBar) }
+                                },
+                            )
+                            DropdownMenuItem(
                                 text = { Text(if (night) "Original colors" else "Night mode") },
                                 leadingIcon = { Icon(if (night) Icons.Rounded.LightMode else Icons.Rounded.DarkMode, null) },
                                 onClick = {
@@ -481,6 +501,7 @@ class PdfReaderActivity : ComponentActivity() {
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     ),
+                    windowInsets = if (settings.cameraBar) WindowInsets(0) else TopAppBarDefaults.windowInsets,
                 )
             }
 
@@ -538,6 +559,8 @@ class PdfReaderActivity : ComponentActivity() {
                 }
             }
         }
+
+        CameraBar(bar, settings)
 
         if (showNav) {
             val close = { showNav = false; chrome = false }
@@ -734,7 +757,7 @@ private fun GoToPageDialog(pageCount: Int, onDismiss: () -> Unit, onGo: (Int) ->
     val page = text.toIntOrNull()?.takeIf { it in 1..pageCount }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Go to page") },
+        title = { KeepSystemBars(); Text("Go to page") },
         text = {
             Column {
                 OutlinedTextField(
