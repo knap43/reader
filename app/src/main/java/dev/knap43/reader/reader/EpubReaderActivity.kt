@@ -478,9 +478,11 @@ class EpubReaderActivity : AppCompatActivity() {
             val top = if (s.cameraBar) maxOf(bars.top, cameraBar.value.top) else bars.top
             val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
             val margin = (s.verticalMargin * resources.displayMetrics.density / (if (landscape) 2 else 1)).toInt()
+            // Text right under the bar would crowd its rounded corners, so it starts a little lower.
+            val corners = if (s.cameraBar && cameraBar.value.top > 0) (s.cornerRadiusPx(v) / 2).toInt() else 0
             v.setPadding(
                 maxOf(bars.left, cutout.left),
-                (top - cutout.top).coerceAtLeast(0) + margin,
+                (top - cutout.top).coerceAtLeast(0) + margin + corners,
                 maxOf(bars.right, cutout.right),
                 (bars.bottom - cutout.bottom).coerceAtLeast(0) + margin,
             )
@@ -570,14 +572,15 @@ class EpubReaderActivity : AppCompatActivity() {
         }
 
         lifecycleScope.launch {
-            var margins: Pair<Int, Int>? = null
+            var margins: List<Any?>? = null
             // The place being read, and the page start it was last rounded to. Kept until the page is
             // turned, so that trying out several margins doesn't creep backwards through the book.
             var place = navigator.currentLocator.value
             var landed: Locator? = null
             app.prefs.settings.collect { s ->
-                val moved = margins != null && margins != s.sideMargin to s.verticalMargin
-                margins = s.sideMargin to s.verticalMargin
+                val now = listOf(s.sideMargin, s.verticalMargin, s.cameraBar, s.cornerRadius)
+                val moved = margins != null && margins != now
+                margins = now
                 if (navigator.currentLocator.value != landed) place = navigator.currentLocator.value
                 navigator.submitPreferences(s.toEpubPreferences())
                 applyPageTheme(s)

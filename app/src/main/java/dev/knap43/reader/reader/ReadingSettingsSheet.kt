@@ -161,7 +161,7 @@ fun ReadingSettingsSheet(
                 if (settings.cameraBar) {
                     val view = LocalView.current
                     val radius = settings.cornerRadiusPx(view) / view.resources.displayMetrics.density
-                    SliderRow("Curve", radius.roundToInt(), 0..64, live = true) { r -> onChange { it.copy(cornerRadius = r) } }
+                    SliderRow("Curve", radius.roundToInt(), 0..64) { r -> onChange { it.copy(cornerRadius = r) } }
                 }
                 SwitchRow(
                     title = "Hide status and navigation bars",
@@ -191,19 +191,16 @@ private fun Section(title: String, content: @Composable () -> Unit) {
     }
 }
 
-/** A labelled slider. Unless [live], it reports only when let go, for changes that lay the book out anew. */
+/** A labelled slider. It reports only when let go, as every change lays the book out anew. */
 @Composable
-private fun SliderRow(title: String, value: Int, range: IntRange, live: Boolean = false, onChange: (Int) -> Unit) {
+private fun SliderRow(title: String, value: Int, range: IntRange, onChange: (Int) -> Unit) {
     var shown by remember(value) { mutableFloatStateOf(value.toFloat()) }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(end = 16.dp))
         Slider(
             value = shown,
-            onValueChange = {
-                shown = it
-                if (live) onChange(it.roundToInt())
-            },
-            onValueChangeFinished = { if (!live) onChange(shown.roundToInt()) },
+            onValueChange = { shown = it },
+            onValueChangeFinished = { onChange(shown.roundToInt()) },
             valueRange = range.first.toFloat()..range.last.toFloat(),
             modifier = Modifier.weight(1f),
         )
