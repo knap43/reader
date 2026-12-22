@@ -6,11 +6,13 @@ import android.content.Context
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import android.content.res.Configuration
 import android.graphics.Paint
 import android.os.Bundle
 import android.view.ActionMode
 import android.view.Menu
 import android.view.MenuItem
+import android.view.MotionEvent
 import android.view.View
 import android.widget.ImageView
 import androidx.activity.enableEdgeToEdge
@@ -159,7 +161,7 @@ class EpubReaderActivity : AppCompatActivity() {
     private fun layoutKey(s: ReadingSettings, page: View): String {
         val w = page.width - page.paddingLeft - page.paddingRight
         val h = page.height - page.paddingTop - page.paddingBottom
-        return "${w}x$h ${s.fontScale} ${s.font} ${s.spacing} ${s.hyphenate}"
+        return "${w}x$h ${s.fontScale} ${s.font} ${s.spacing} ${s.hyphenate} ${s.sideMargin}"
     }
 
     /** Counts pages anew when the layout changes, or picks up a count saved for it earlier. */
@@ -423,13 +425,16 @@ class EpubReaderActivity : AppCompatActivity() {
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout())
             cameraBar.value = insets.cameraBar()
+            val s = app.prefs.settings.value
             // The black bar hides the status bar but still takes its space.
-            val top = if (app.prefs.settings.value.cameraBar) maxOf(bars.top, cameraBar.value.top) else bars.top
+            val top = if (s.cameraBar) maxOf(bars.top, cameraBar.value.top) else bars.top
+            val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val margin = (s.verticalMargin * resources.displayMetrics.density / (if (landscape) 2 else 1)).toInt()
             v.setPadding(
                 maxOf(bars.left, cutout.left),
-                (top - cutout.top).coerceAtLeast(0),
+                (top - cutout.top).coerceAtLeast(0) + margin,
                 maxOf(bars.right, cutout.right),
-                (bars.bottom - cutout.bottom).coerceAtLeast(0),
+                (bars.bottom - cutout.bottom).coerceAtLeast(0) + margin,
             )
             insets
         }
@@ -515,12 +520,27 @@ class EpubReaderActivity : AppCompatActivity() {
         }
 
         lifecycleScope.launch {
+            var margins: Pair<Int, Int>? = null
+            // The place being read, and the page start it was last rounded to. Kept until the page is
+            // turned, so that trying out several margins doesn't creep backwards through the book.
+            var place = navigator.currentLocator.value
+            var landed: Locator? = null
             app.prefs.settings.collect { s ->
+                val moved = margins != null && margins != s.sideMargin to s.verticalMargin
+                margins = s.sideMargin to s.verticalMargin
+                if (navigator.currentLocator.value != landed) place = navigator.currentLocator.value
                 navigator.submitPreferences(s.toEpubPreferences())
                 applyPageTheme(s)
                 window.applySystemBars(s)
                 pageTurner.style = s.pageTurn
                 ViewCompat.requestApplyInsets(container)
+                if (moved) {
+                    // The text flows anew under an unmoved scroll position; return to what was being read.
+                    delay(REFLOW_MS)
+                    navigator.go(place)
+                    delay(REFLOW_MS)
+                    landed = navigator.currentLocator.value
+                }
                 recountPages(container)
             }
         }
@@ -528,6 +548,13 @@ class EpubReaderActivity : AppCompatActivity() {
         findViewById<ComposeView>(R.id.overlay).setContent {
             AppTheme { Chrome() }
         }
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && ::pageTurner.isInitialized && !chromeVisible.value) {
+            pageTurner.onTouchDown(ev.x)
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -785,6 +812,8 @@ class EpubReaderActivity : AppCompatActivity() {
         private const val GROUP_SEARCH = "search"
         /** Readium positions (~1024 characters each) one page turn may cover at small font sizes. */
         private const val MAX_READING_STEP = 3
+        /** Time for a page to lay itself out again after its margins change. */
+        private const val REFLOW_MS = 300L
         private const val RECOUNT_DELAY_MS = 600L
         private const val CORRECTION_DELAY_MS = 800L
         private val LEGACY_PERCENT = Regex("""(^| · )\d+%$""")

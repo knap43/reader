@@ -34,6 +34,7 @@ enum class Spacing(val label: String, val lineHeight: Double?) {
 enum class PageTurn(val label: String) {
     INSTANT("Instant"),
     SLIDE("Slide"),
+    FADE("Fade"),
     EINK("E-ink"),
 }
 
@@ -61,6 +62,10 @@ data class ReadingSettings(
     val cornerRadius: Int? = null,
     /** Break long words across lines in EPUBs, in the book's own language. */
     val hyphenate: Boolean = false,
+    /** Space beside an EPUB's text, in dp on a phone; Readium widens it in proportion on larger screens. */
+    val sideMargin: Int = DEFAULT_SIDE_MARGIN,
+    /** Space above and below an EPUB's text, in dp; halved with the phone on its side. */
+    val verticalMargin: Int = DEFAULT_VERTICAL_MARGIN,
 ) {
     /** Choices that only take effect once the book's own styling is relaxed. */
     val overridesPublisherStyles get() = font != FontChoice.ORIGINAL || spacing != Spacing.ORIGINAL || hyphenate
@@ -75,9 +80,16 @@ data class ReadingSettings(
             fontFamily = font.family?.let { FontFamily(it) },
             lineHeight = spacing.lineHeight,
             hyphens = if (hyphenate) true else null,
+            pageMargins = sideMargin.toDouble() / DEFAULT_SIDE_MARGIN,
             // Line height, font and hyphenation overrides only apply once publisher styles are off.
             publisherStyles = !custom,
         )
+    }
+
+    companion object {
+        /** ReadiumCSS's own side margin on a phone, which its margin setting multiplies. */
+        const val DEFAULT_SIDE_MARGIN = 20
+        const val DEFAULT_VERTICAL_MARGIN = 40
     }
 }
 
@@ -131,6 +143,8 @@ class ReaderPrefs(context: Context) {
             .putBoolean("cameraBar", next.cameraBar)
             .putInt("cornerRadius", next.cornerRadius ?: -1)
             .putBoolean("hyphenate", next.hyphenate)
+            .putInt("sideMargin", next.sideMargin)
+            .putInt("verticalMargin", next.verticalMargin)
             .apply()
     }
 
@@ -145,6 +159,8 @@ class ReaderPrefs(context: Context) {
         cameraBar = sp.getBoolean("cameraBar", true),
         cornerRadius = sp.getInt("cornerRadius", -1).takeIf { it >= 0 },
         hyphenate = sp.getBoolean("hyphenate", false),
+        sideMargin = sp.getInt("sideMargin", ReadingSettings.DEFAULT_SIDE_MARGIN),
+        verticalMargin = sp.getInt("verticalMargin", ReadingSettings.DEFAULT_VERTICAL_MARGIN),
     )
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =

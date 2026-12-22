@@ -10,17 +10,26 @@ import android.graphics.Canvas
 import android.graphics.Rect
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.PixelCopy
 import android.view.View
+import android.view.ViewGroup
 import android.view.Window
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.view.animation.PathInterpolator
+import android.webkit.WebView
 import android.widget.ImageView
+import androidx.core.view.children
 import dev.knap43.reader.data.PageTurn
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import org.readium.r2.navigator.R as NavigatorR
 import org.readium.r2.navigator.epub.EpubNavigatorFragment
 import org.readium.r2.navigator.input.InputListener
 import org.readium.r2.navigator.input.Key
@@ -32,7 +41,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
 /**
- * Turns pages on edge taps and arrow/space keys, optionally with a slide or an e-ink fade.
+ * Turns pages on edge taps and arrow/space keys, optionally with a slide or a fade.
  *
  * Readium's own `animated` flag only animates turns that cross into another
  * chapter: within a chapter, a tap moves the page instantly (only swipes glide).
@@ -40,6 +49,10 @@ import kotlin.coroutines.suspendCoroutine
  * over the reader, the page is turned at once underneath, and then the snapshot
  * slides out while the new page slides in, or fades away over it. Every turn
  * looks the same, in or across chapters.
+ *
+ * To answer a tap quickly, the snapshot is taken as the finger lands rather than
+ * when the tap is recognised, and the turn is noticed from the page's own scroll
+ * position: Readium reports a new locator only after a 100 ms pause.
  */
 @OptIn(ExperimentalReadiumApi::class)
 internal class PageTurner(
@@ -59,6 +72,21 @@ internal class PageTurner(
 
     private var running: Animator? = null
     private var busy = false
+    /** A tap that landed while a turn was being prepared, by its side; turned as soon as that's done. */
+    private var queued: Boolean? = null
+
+    /** The page as it looked when a finger landed on its edge, in case that becomes a tap. */
+    private class Shot(val bitmap: Bitmap, val position: Pair<Int, Int>, val at: Long)
+    private var early: Deferred<Shot?>? = null
+
+    /** Call when a finger lands anywhere in the window, at [x] pixels across. */
+    fun onTouchDown(x: Float) {
+        early = null
+        if (style == PageTurn.INSTANT || busy || page.width == 0 || navigator.overflow.value.scroll) return
+        val edge = maxOf(EDGE_MIN_PX, EDGE_FRACTION * page.width)
+        if (x > edge && x < page.width - edge) return
+        early = scope.async { shoot() }
+    }
 
     override fun onTap(event: TapEvent): Boolean {
         if (navigator.overflow.value.scroll) return false
@@ -86,41 +114,72 @@ internal class PageTurner(
     /** Turns toward the right or left edge of the screen; RTL books turn backward on the right. */
     private fun turn(right: Boolean): Boolean {
         val forward = right == (navigator.overflow.value.readingProgression == ReadingProgression.LTR)
-        // Finish an animation still in progress, so rapid taps never queue up.
-        running?.end()
-        // Taps landing while a turn is being prepared are absorbed rather than turning pages unseen.
-        if (busy) return true
+        // Taps landing while a turn is being prepared wait for it rather than turning pages unseen.
+        if (busy) {
+            queued = right
+            return true
+        }
         if (style == PageTurn.INSTANT || page.width == 0 || page.height == 0) {
+            running?.end()
             return go(forward)
         }
         busy = true
         scope.launch {
             try {
-                val shot = capture()
+                val ready = early?.await()
+                early = null
+                // An early snapshot is stale if the page has moved since, or the finger lingered.
+                val shot = ready?.takeIf { it.position == position() && SystemClock.uptimeMillis() - it.at < SHOT_LIFE_MS }
+                    ?: shoot()
                 if (shot == null) {
                     go(forward)
                     return@launch
                 }
-                snapshot.setImageBitmap(shot)
-                clean(Canvas(shot))
+                snapshot.setImageBitmap(shot.bitmap)
                 snapshot.translationX = 0f
                 snapshot.alpha = 1f
                 snapshot.visibility = View.VISIBLE
-                val before = navigator.currentLocator.value
-                if (!go(forward)) {
+                val before = position()
+                val locator = navigator.currentLocator.value
+                val turned = go(forward) && withTimeoutOrNull(SETTLE_TIMEOUT_MS) {
+                    while (position() == before) nextFrame()
+                    true
+                } == true
+                if (!turned) {
                     hideSnapshot() // first or last page: nothing to turn to
                     return@launch
                 }
-                // Wait until the new page is in place, then give the web view a frame to draw it.
-                withTimeoutOrNull(SETTLE_TIMEOUT_MS) { navigator.currentLocator.first { it != before } }
-                nextFrame()
-                nextFrame()
-                if (style == PageTurn.EINK) fade() else slide(right)
+                if (position().first != before.first) {
+                    // Another chapter, which may still be loading: Readium reports it once it's in place.
+                    withTimeoutOrNull(SETTLE_TIMEOUT_MS) { navigator.currentLocator.first { it != locator } }
+                }
+                nextFrame() // let the web view draw the new page
+                when (style) {
+                    PageTurn.SLIDE -> slide(right)
+                    PageTurn.EINK -> fadeLikeInk()
+                    else -> fade()
+                }
             } finally {
                 busy = false
+                queued?.let {
+                    queued = null
+                    turn(it)
+                }
             }
         }
         return true
+    }
+
+    /** Where the reader is: which chapter's page is in front, and how far it is scrolled. */
+    private fun position(): Pair<Int, Int> {
+        val pager = page.findViewById<View>(NavigatorR.id.resourcePager) ?: return 0 to 0
+        return pager.scrollX to (visibleWebView(pager)?.scrollX ?: 0)
+    }
+
+    private fun visibleWebView(view: View): WebView? = when {
+        view is WebView -> view.takeIf { it.getGlobalVisibleRect(Rect()) }
+        view is ViewGroup -> view.children.firstNotNullOfOrNull(::visibleWebView)
+        else -> null
     }
 
     private fun go(forward: Boolean): Boolean =
@@ -141,17 +200,24 @@ internal class PageTurner(
         play(set)
     }
 
+    private fun fade() {
+        play(ObjectAnimator.ofFloat(snapshot, View.ALPHA, 1f, 0f).apply {
+            duration = FADE_MS
+            interpolator = DecelerateInterpolator()
+        })
+    }
+
     /**
      * Mimics an e-ink panel's partial refresh: the ink moves in a few visible steps rather than
      * smoothly, and a faint ghost of the old page lingers before it clears.
      */
-    private fun fade() {
-        play(ValueAnimator.ofFloat(0f, FADE_MS.toFloat()).apply {
-            duration = FADE_MS
+    private fun fadeLikeInk() {
+        play(ValueAnimator.ofFloat(0f, INK_MS.toFloat()).apply {
+            duration = INK_MS
             interpolator = LinearInterpolator()
             addUpdateListener {
                 val at = it.animatedValue as Float
-                snapshot.alpha = FADE_STEPS.last { (from, _) -> at >= from }.second
+                snapshot.alpha = INK_STEPS.last { (from, _) -> at >= from }.second
             }
         })
     }
@@ -175,6 +241,19 @@ internal class PageTurner(
         snapshot.setImageDrawable(null)
     }
 
+    /** Takes the snapshot for a turn, first finishing any turn still playing so its ghost isn't in it. */
+    private suspend fun shoot(): Shot? {
+        running?.let {
+            it.end()
+            nextFrame()
+            nextFrame()
+        }
+        val position = position()
+        val bitmap = capture() ?: return null
+        clean(Canvas(bitmap))
+        return Shot(bitmap, position, SystemClock.uptimeMillis())
+    }
+
     /** Copies what the reader shows right now, straight from the window. */
     private suspend fun capture(): Bitmap? = suspendCoroutine { cont ->
         val loc = IntArray(2)
@@ -190,16 +269,18 @@ internal class PageTurner(
         }
     }
 
-    private suspend fun nextFrame() = suspendCoroutine { cont -> page.postOnAnimation { cont.resume(Unit) } }
+    private suspend fun nextFrame() = suspendCancellableCoroutine { cont -> page.postOnAnimation { cont.resume(Unit) } }
 
     private companion object {
         const val EDGE_FRACTION = 0.3f
         const val EDGE_MIN_PX = 80f
         const val SETTLE_TIMEOUT_MS = 400L
-        const val SLIDE_MS = 280L
-        const val FADE_MS = 480L
+        const val SHOT_LIFE_MS = 1_000L
+        const val SLIDE_MS = 220L
+        const val FADE_MS = 200L
+        const val INK_MS = 300L
 
         /** How much of the old page still shows, from each moment (ms) of an e-ink turn. */
-        val FADE_STEPS = listOf(0f to 0.78f, 50f to 0.55f, 100f to 0.34f, 150f to 0.2f, 220f to 0.13f, 350f to 0.06f)
+        val INK_STEPS = listOf(0f to 0.6f, 40f to 0.38f, 80f to 0.22f, 130f to 0.13f, 220f to 0.06f)
     }
 }

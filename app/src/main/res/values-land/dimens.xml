@@ -1,0 +1,4 @@
+<resources>
+    <!-- Readium's fixed space above and below the page. The reader adds its own, which can be adjusted. -->
+    <dimen name="readium_navigator_epub_vertical_padding">0dp</dimen>
+</resources>

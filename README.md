@@ -10,7 +10,7 @@ An EPUB and PDF reader for Android, in Kotlin and Jetpack Compose with Material 
   - Table of contents, and a progress slider that jumps anywhere in the book. One swipe turns one page: the book's pages are counted at your text settings and screen size, and recounted in the background when those change.
   - Page themes: Dusk, Night, Sepia, Paper.
   - Text size, typeface (original, serif, sans) and line spacing.
-  - Page turns that fade like e-ink, slide, or change at once; optional hyphenation.
+  - Page turns that fade like e-ink, fade smoothly, slide, or change at once; adjustable margins; optional hyphenation.
   - Select a word and tap *Define* for an offline English dictionary (WordNet 3.0).
   - Book-wide search, bookmarks and highlights; tap a highlight to copy, define or remove it.
 - **PDF**, rendered with [PDFium](https://github.com/johngray1965/PdfiumAndroidKt):

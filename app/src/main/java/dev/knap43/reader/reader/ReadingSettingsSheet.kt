@@ -33,6 +33,10 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -131,6 +135,11 @@ fun ReadingSettingsSheet(
                 }
             }
 
+            Section("Margins") {
+                SliderRow("Left and right", settings.sideMargin, 0..60) { m -> onChange { it.copy(sideMargin = m) } }
+                SliderRow("Top and bottom", settings.verticalMargin, 0..100) { m -> onChange { it.copy(verticalMargin = m) } }
+            }
+
             Section("Page turns") {
                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                     PageTurn.entries.forEachIndexed { i, turn ->
@@ -152,16 +161,7 @@ fun ReadingSettingsSheet(
                 if (settings.cameraBar) {
                     val view = LocalView.current
                     val radius = settings.cornerRadiusPx(view) / view.resources.displayMetrics.density
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Curve", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(end = 16.dp))
-                        Slider(
-                            value = radius,
-                            onValueChange = { r -> onChange { it.copy(cornerRadius = r.roundToInt()) } },
-                            valueRange = 0f..64f,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text("${radius.roundToInt()}", modifier = Modifier.padding(start = 12.dp))
-                    }
+                    SliderRow("Curve", radius.roundToInt(), 0..64, live = true) { r -> onChange { it.copy(cornerRadius = r) } }
                 }
                 SwitchRow(
                     title = "Hide status and navigation bars",
@@ -188,6 +188,26 @@ private fun Section(title: String, content: @Composable () -> Unit) {
             modifier = Modifier.padding(bottom = 10.dp),
         )
         content()
+    }
+}
+
+/** A labelled slider. Unless [live], it reports only when let go, for changes that lay the book out anew. */
+@Composable
+private fun SliderRow(title: String, value: Int, range: IntRange, live: Boolean = false, onChange: (Int) -> Unit) {
+    var shown by remember(value) { mutableFloatStateOf(value.toFloat()) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(end = 16.dp))
+        Slider(
+            value = shown,
+            onValueChange = {
+                shown = it
+                if (live) onChange(it.roundToInt())
+            },
+            onValueChangeFinished = { if (!live) onChange(shown.roundToInt()) },
+            valueRange = range.first.toFloat()..range.last.toFloat(),
+            modifier = Modifier.weight(1f),
+        )
+        Text("${shown.roundToInt()}", modifier = Modifier.padding(start = 12.dp))
     }
 }
 
