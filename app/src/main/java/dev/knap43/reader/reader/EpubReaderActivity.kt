@@ -104,6 +104,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 import org.readium.r2.navigator.epub.EpubNavigatorFactory
 import org.readium.r2.navigator.DecorableNavigator
@@ -219,6 +220,8 @@ class EpubReaderActivity : AppCompatActivity() {
     private val paginationListener = object : EpubNavigatorFragment.PaginationListener {
         override fun onPageChanged(pageIndex: Int, totalPages: Int, locator: Locator) {
             chapterScreens.value = locator to totalPages
+            chapterJob?.cancel()
+            chapterJob = lifecycleScope.launch { chapter.value = currentChapter(locator) }
             // Each chapter is a document of its own, and needs the script anew.
             holdPageWhileSelecting()
         }
@@ -308,6 +311,63 @@ class EpubReaderActivity : AppCompatActivity() {
         return flatten(publication.tableOfContents).firstOrNull { (link, _) ->
             link.url().removeFragment().isEquivalent(href)
         }?.first?.title ?: loc.title
+    }
+
+    /** A table-of-contents entry, placed in the reading order. */
+    private class Heading(val title: String, val depth: Int, val resource: Int, val anchor: String?)
+
+    private val headings by lazy {
+        flatten(publication.tableOfContents).mapNotNull { (link, depth) ->
+            val title = link.title?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val file = link.url().removeFragment()
+            val index = publication.readingOrder.indexOfFirst { it.url().removeFragment().isEquivalent(file) }
+            if (index < 0) null else Heading(title, depth, index, link.url().fragment)
+        }
+    }
+
+    /** The chapter being read, shown beside the page number. */
+    private val chapter = MutableStateFlow<String?>(null)
+    private var chapterJob: Job? = null
+
+    /**
+     * The chapter on screen. Readium only names one when a contents entry links to exactly the open
+     * file; many books link to an anchor within it, put several chapters in one file, or split one
+     * chapter over several files.
+     */
+    private suspend fun currentChapter(loc: Locator): String? {
+        val file = loc.href.removeFragment()
+        val index = publication.readingOrder.indexOfFirst { it.url().removeFragment().isEquivalent(file) }
+        val here = headings.filter { it.resource == index }
+        // With several entries in this file, ask the page which of them have been reached.
+        val reached = if (here.size > 1) reachedAnchors(here).let { r -> here.filterIndexed { i, _ -> i in r } } else here
+        val candidates = reached.ifEmpty {
+            val last = headings.filter { it.resource < index }.maxOfOrNull { it.resource }
+            headings.filter { it.resource == last }
+        }
+        // Name the chapter, rather than a section within it or the part of the book it belongs to.
+        val chapters = candidates.filterNot(::isPart).ifEmpty { candidates }
+        val top = chapters.minOfOrNull { it.depth } ?: return loc.title
+        return chapters.last { it.depth == top }.title
+    }
+
+    /** A part of the book: an entry whose own entries are spread over other files. */
+    private fun isPart(heading: Heading): Boolean =
+        headings.drop(headings.indexOf(heading) + 1).takeWhile { it.depth > heading.depth }.any { it.resource != heading.resource }
+
+    /** Which of a file's entries start on or before the page showing; one without an anchor starts the file. */
+    private suspend fun reachedAnchors(entries: List<Heading>): Set<Int> {
+        val ids = JSONArray(entries.map { it.anchor ?: "" })
+        val result = navigator.evaluateJavascript(
+            """
+            (function(ids) {
+                return ids.map(function(id, i) {
+                    var e = id && document.getElementById(id);
+                    return !e || e.getBoundingClientRect().left < window.innerWidth ? i : -1;
+                }).filter(function(i) { return i >= 0; }).join(',');
+            })($ids);
+            """,
+        )
+        return result?.trim('"')?.split(',')?.mapNotNull { it.toIntOrNull() }?.toSet().orEmpty()
     }
 
     private fun goTo(loc: Locator) {
@@ -684,6 +744,7 @@ class EpubReaderActivity : AppCompatActivity() {
         val annotations by app.annotations.of(bookId).collectAsStateWithLifecycle()
         val map by pageMap.collectAsStateWithLifecycle()
         val total = map?.total ?: 0
+        val chapterName by chapter.collectAsStateWithLifecycle()
         var showNav by remember { mutableStateOf(false) }
         var showSearch by remember { mutableStateOf(false) }
         var showSettings by remember { mutableStateOf(false) }
@@ -766,7 +827,7 @@ class EpubReaderActivity : AppCompatActivity() {
                     val progress = if (page != null && total > 1) (page - 1).toFloat() / (total - 1)
                     else loc?.locations?.totalProgression?.toFloat() ?: 0f
                     ProgressPanel(
-                        chapter = loc?.title,
+                        chapter = chapterName,
                         progress = progress,
                         onLabelClick = { app.prefs.update { it.copy(showPercent = !it.showPercent) } },
                         onSeek = ::goToProgression,
