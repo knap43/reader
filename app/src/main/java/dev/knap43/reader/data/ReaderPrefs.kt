@@ -60,6 +60,8 @@ data class ReadingSettings(
     val cameraBar: Boolean = true,
     /** Radius in dp of the page's corners under the black bar; null follows the screen's own. */
     val cornerRadius: Int? = null,
+    /** Show how far along the book is as a percentage rather than a page number. */
+    val showPercent: Boolean = false,
     /** Break long words across lines in EPUBs, in the book's own language. */
     val hyphenate: Boolean = false,
     /** Space beside an EPUB's text, in dp on a phone; Readium widens it in proportion on larger screens. */
@@ -142,6 +144,7 @@ class ReaderPrefs(context: Context) {
             .putString("pageTurn", next.pageTurn.name)
             .putBoolean("cameraBar", next.cameraBar)
             .putInt("cornerRadius", next.cornerRadius ?: -1)
+            .putBoolean("showPercent", next.showPercent)
             .putBoolean("hyphenate", next.hyphenate)
             .putInt("sideMargin", next.sideMargin)
             .putInt("verticalMargin", next.verticalMargin)
@@ -158,6 +161,7 @@ class ReaderPrefs(context: Context) {
         pageTurn = enumOr(sp.getString("pageTurn", null), PageTurn.EINK),
         cameraBar = sp.getBoolean("cameraBar", true),
         cornerRadius = sp.getInt("cornerRadius", -1).takeIf { it >= 0 },
+        showPercent = sp.getBoolean("showPercent", false),
         hyphenate = sp.getBoolean("hyphenate", false),
         sideMargin = sp.getInt("sideMargin", ReadingSettings.DEFAULT_SIDE_MARGIN),
         verticalMargin = sp.getInt("verticalMargin", ReadingSettings.DEFAULT_VERTICAL_MARGIN),

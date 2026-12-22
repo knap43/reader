@@ -27,6 +27,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -71,9 +72,11 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
@@ -759,16 +762,18 @@ class EpubReaderActivity : AppCompatActivity() {
             ) {
                 Surface(color = barColor) {
                     val page = loc?.let(::pageOf)
+                    // Once pages are counted, the slider moves a page's width with every turn.
+                    val progress = if (page != null && total > 1) (page - 1).toFloat() / (total - 1)
+                    else loc?.locations?.totalProgression?.toFloat() ?: 0f
                     ProgressPanel(
                         chapter = loc?.title,
-                        // Once pages are counted, the slider moves a page's width with every turn.
-                        progress = if (page != null && total > 1) (page - 1).toFloat() / (total - 1)
-                        else loc?.locations?.totalProgression?.toFloat() ?: 0f,
+                        progress = progress,
+                        onLabelClick = { app.prefs.update { it.copy(showPercent = !it.showPercent) } },
                         onSeek = ::goToProgression,
                         label = { dragged ->
                             val shown = if (dragged != null) pageAt(dragged, total) else page
-                            if (total > 0 && shown != null) "Page $shown of $total"
-                            else "${(((dragged ?: loc?.locations?.totalProgression?.toFloat()) ?: 0f) * 100).toInt()}%"
+                            if (total > 0 && shown != null && !settings.showPercent) "Page $shown of $total"
+                            else "${((dragged ?: progress) * 100).toInt()}%"
                         },
                     )
                 }
@@ -884,6 +889,8 @@ internal fun ProgressPanel(
     chapter: String?,
     progress: Float,
     onSeek: (Float) -> Unit,
+    /** Tapping the readout, to switch between pages and a percentage. */
+    onLabelClick: () -> Unit,
     /** The readout beside the chapter; given the slider value while dragging, null at rest. */
     label: (dragged: Float?) -> String = { d -> "${((d ?: progress) * 100).toInt()}%" },
 ) {
@@ -907,7 +914,14 @@ internal fun ProgressPanel(
                 label(if (dragging) dragValue else null),
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 12.dp),
+                modifier = Modifier
+                    .padding(start = 4.dp)
+                    .clip(MaterialTheme.shapes.small)
+                    .clickable(onClickLabel = "Switch between pages and percentage", onClick = onLabelClick)
+                    .padding(horizontal = 8.dp, vertical = 10.dp)
+                    // A percentage is short; keep it as easy to tap as the page number it replaces.
+                    .widthIn(min = 112.dp),
+                textAlign = TextAlign.End,
             )
         }
         Slider(

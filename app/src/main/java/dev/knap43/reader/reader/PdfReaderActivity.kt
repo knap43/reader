@@ -548,9 +548,11 @@ class PdfReaderActivity : ComponentActivity() {
                     ProgressPanel(
                         chapter = sectionOf(currentPage),
                         progress = progressOf(currentPage),
+                        onLabelClick = { app.prefs.update { it.copy(showPercent = !it.showPercent) } },
                         label = { d ->
                             val page = d?.let { (it * (doc.pageCount - 1)).toInt() } ?: currentPage
-                            "Page ${page + 1} of ${doc.pageCount}"
+                            if (settings.showPercent) "${((d ?: progressOf(currentPage)) * 100).toInt()}%"
+                            else "Page ${page + 1} of ${doc.pageCount}"
                         },
                         onSeek = { p ->
                             scope.launch { listState.scrollToItem((p * (doc.pageCount - 1)).toInt()) }
