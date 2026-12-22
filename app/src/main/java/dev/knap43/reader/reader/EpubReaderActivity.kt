@@ -8,13 +8,17 @@ import android.content.Intent
 import android.net.Uri
 import android.content.res.Configuration
 import android.graphics.Paint
+import android.graphics.Rect
+import android.os.Build
 import android.os.Bundle
 import android.view.ActionMode
+import android.view.inspector.WindowInspector
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
 import android.view.View
 import android.widget.ImageView
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.animation.AnimatedVisibility
@@ -350,6 +354,7 @@ class EpubReaderActivity : AppCompatActivity() {
             menu.add(Menu.NONE, MENU_HIGHLIGHT, 0, "Highlight")
             menu.add(Menu.NONE, MENU_DEFINE, 1, "Define")
             menu.add(Menu.NONE, MENU_COPY, 2, android.R.string.copy)
+            selecting(mode)
             return true
         }
 
@@ -382,7 +387,43 @@ class EpubReaderActivity : AppCompatActivity() {
             return true
         }
 
-        override fun onDestroyActionMode(mode: ActionMode) {}
+        override fun onDestroyActionMode(mode: ActionMode) {
+            // A new selection's menu opens before the old one is destroyed.
+            if (mode === selectionMode) selecting(null)
+        }
+    }
+
+    /** The menu of the current text selection, or null when nothing is selected. */
+    private var selectionMode: ActionMode? = null
+    private var handleJob: Job? = null
+
+    /** Back drops a selection before it leaves the book. */
+    private val dropSelection = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            selectionMode?.finish()
+            navigator.clearSelection()
+        }
+    }
+
+    private fun selecting(mode: ActionMode?) {
+        selectionMode = mode
+        dropSelection.isEnabled = mode != null
+        handleJob?.cancel()
+        if (mode == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        // Beside a line's first or last word, a selection handle lies in the strip where Android's back
+        // gesture starts, so dragging it would close the book. The web view puts each handle in a small
+        // window of its own, and may replace them at any time; keep the gesture away from them all.
+        handleJob = lifecycleScope.launch {
+            while (true) {
+                WindowInspector.getGlobalWindowViews().forEach { v ->
+                    if (v !== window.decorView && v.width > 0) {
+                        val whole = listOf(Rect(0, 0, v.width, v.height))
+                        if (v.systemGestureExclusionRects != whole) v.systemGestureExclusionRects = whole
+                    }
+                }
+                delay(HANDLE_CHECK_MS)
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -446,6 +487,8 @@ class EpubReaderActivity : AppCompatActivity() {
                 .replace(R.id.navigator_container, EpubNavigatorFragment::class.java, Bundle(), NAVIGATOR_TAG)
                 .commitNow()
         }
+
+        onBackPressedDispatcher.addCallback(this, dropSelection)
 
         // Edge taps turn pages; a tap anywhere else shows or hides the reading chrome.
         pageTurner = PageTurner(window, navigator, container, findViewById<ImageView>(R.id.turn_snapshot), lifecycleScope)
@@ -812,6 +855,7 @@ class EpubReaderActivity : AppCompatActivity() {
         private const val GROUP_SEARCH = "search"
         /** Readium positions (~1024 characters each) one page turn may cover at small font sizes. */
         private const val MAX_READING_STEP = 3
+        private const val HANDLE_CHECK_MS = 100L
         /** Time for a page to lay itself out again after its margins change. */
         private const val REFLOW_MS = 300L
         private const val RECOUNT_DELAY_MS = 600L
