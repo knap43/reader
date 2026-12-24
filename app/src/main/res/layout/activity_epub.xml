@@ -10,10 +10,16 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent" />
 
-    <androidx.fragment.app.FragmentContainerView
-        android:id="@+id/navigator_container"
+    <dev.knap43.reader.reader.PageFrame
+        android:id="@+id/page_frame"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent">
+
+        <androidx.fragment.app.FragmentContainerView
+            android:id="@+id/navigator_container"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+    </dev.knap43.reader.reader.PageFrame>
 
     <!-- Snapshot of the outgoing page, slid away when page turns are animated. -->
     <ImageView

@@ -599,6 +599,8 @@ class EpubReaderActivity : AppCompatActivity() {
         pageTurner.hasChapter = { forward -> chapterBeside(forward) != null }
         pageTurner.openChapter = ::openChapter
         chapterPull = ChapterPull(container, pageTurner)
+        // Chapters change by pulling when scrolling. A drag that selects text must still end as usual.
+        findViewById<PageFrame>(R.id.page_frame).ignoreSwipes = { scrolling && selectionMode == null }
         navigator.addInputListener(object : InputListener {
             override fun onTap(event: TapEvent): Boolean {
                 chromeVisible.value = !chromeVisible.value
@@ -684,6 +686,7 @@ class EpubReaderActivity : AppCompatActivity() {
                 if (navigator.currentLocator.value != landed) place = navigator.currentLocator.value
                 navigator.submitPreferences(s.toEpubPreferences())
                 applyPageTheme(s)
+                requestedOrientation = s.epubOrientation.activityValue
                 window.applySystemBars(s)
                 pageTurner.style = s.pageTurn
                 ViewCompat.requestApplyInsets(container)

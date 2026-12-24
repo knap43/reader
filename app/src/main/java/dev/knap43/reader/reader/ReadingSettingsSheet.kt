@@ -50,6 +50,7 @@ import dev.knap43.reader.data.FontChoice
 import dev.knap43.reader.data.PageTheme
 import dev.knap43.reader.data.PageTurn
 import dev.knap43.reader.data.ReadingSettings
+import dev.knap43.reader.data.ScreenOrientation
 import dev.knap43.reader.data.Spacing
 import kotlin.math.roundToInt
 
@@ -172,6 +173,18 @@ fun ReadingSettingsSheet(
                                 shape = SegmentedButtonDefaults.itemShape(i, PageTurn.entries.size),
                             ) { Text(turn.label) }
                         }
+                    }
+                }
+            }
+
+            Section("Orientation") {
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    ScreenOrientation.entries.forEachIndexed { i, orientation ->
+                        SegmentedButton(
+                            selected = settings.epubOrientation == orientation,
+                            onClick = { onChange { it.copy(epubOrientation = orientation) } },
+                            shape = SegmentedButtonDefaults.itemShape(i, ScreenOrientation.entries.size),
+                        ) { Text(orientation.label, maxLines = 1, fontSize = 13.sp) }
                     }
                 }
             }

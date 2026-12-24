@@ -10,7 +10,8 @@ An EPUB and PDF reader for Android, in Kotlin and Jetpack Compose with Material 
   - Table of contents, and a progress slider that jumps anywhere in the book. Tap the page number beside it to see a percentage instead. One swipe turns one page: the book's pages are counted at your text settings and screen size, and recounted in the background when those change.
   - Page themes: Dusk, Night, Sepia, Paper.
   - Text size, typeface (original, serif, sans) and line spacing.
-  - Turn pages, or scroll through each chapter instead; keep pulling at the end of a chapter to open the next, or at its start for the previous one.
+  - Turn pages, or scroll through each chapter instead; keep pulling at the end of a chapter to open the next, or at its start for the previous one. Sideways swipes do nothing while scrolling.
+  - Screen orientation: auto-rotate, portrait or landscape.
   - Page turns that fade like e-ink, fade smoothly, slide, or change at once; adjustable margins; optional hyphenation.
   - Select a word and tap *Define* for an offline English dictionary (WordNet 3.0).
   - Book-wide search, bookmarks and highlights; tap a highlight to copy, define or remove it.

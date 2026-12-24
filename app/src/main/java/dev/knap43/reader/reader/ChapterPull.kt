@@ -10,8 +10,8 @@ import kotlin.math.abs
 /**
  * Opens the next or previous chapter when a scrolling EPUB is pulled past its end or its start.
  *
- * Readium scrolls one chapter at a time, and by itself changes chapter only on a sideways swipe.
- * It takes any short drag that strays a little sideways for such a swipe, so a drag that sets out
+ * Readium scrolls one chapter at a time, and by itself changes chapter only on a sideways swipe,
+ * which [PageFrame] withholds. It takes any short drag that strays a little sideways for such a swipe, so a drag that sets out
  * up or down is also kept perfectly vertical here.
  */
 internal class ChapterPull(private val page: View, private val turner: PageTurner) {

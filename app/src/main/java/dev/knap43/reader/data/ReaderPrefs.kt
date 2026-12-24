@@ -38,13 +38,13 @@ enum class PageTurn(val label: String) {
     EINK("E-ink"),
 }
 
-/** Screen orientation for a PDF, remembered per document. */
-enum class PdfOrientation(val label: String, val activityValue: Int) {
+/** Which way up a book is read: one choice for all EPUBs, and one remembered for each PDF. */
+enum class ScreenOrientation(val label: String, val activityValue: Int) {
     AUTO("Auto-rotate", ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED),
     PORTRAIT("Portrait", ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT),
     LANDSCAPE("Landscape", ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
 
-    fun next(): PdfOrientation = entries[(ordinal + 1) % entries.size]
+    fun next(): ScreenOrientation = entries[(ordinal + 1) % entries.size]
 }
 
 data class ReadingSettings(
@@ -58,6 +58,8 @@ data class ReadingSettings(
     val pageTurn: PageTurn = PageTurn.EINK,
     /** Scroll through an EPUB's chapters instead of turning pages. */
     val scroll: Boolean = false,
+    /** Which way up EPUBs are read; each PDF remembers its own. */
+    val epubOrientation: ScreenOrientation = ScreenOrientation.AUTO,
     /** Cover the status bar and camera cutout with a black bar while reading. */
     val cameraBar: Boolean = true,
     /** Radius in dp of the page's corners under the black bar; null follows the screen's own. */
@@ -119,12 +121,12 @@ class ReaderPrefs(context: Context) {
         get() = sp.getStringSet("hiddenDocuments", null)?.toSet() ?: emptySet()
         set(value) = sp.edit().putStringSet("hiddenDocuments", value).apply()
 
-    fun pdfOrientation(bookId: String): PdfOrientation =
-        enumOr(sp.getString("pdfOrientation:$bookId", null), PdfOrientation.AUTO)
+    fun pdfOrientation(bookId: String): ScreenOrientation =
+        enumOr(sp.getString("pdfOrientation:$bookId", null), ScreenOrientation.AUTO)
 
-    fun setPdfOrientation(bookId: String, orientation: PdfOrientation) {
+    fun setPdfOrientation(bookId: String, orientation: ScreenOrientation) {
         sp.edit().apply {
-            if (orientation == PdfOrientation.AUTO) remove("pdfOrientation:$bookId")
+            if (orientation == ScreenOrientation.AUTO) remove("pdfOrientation:$bookId")
             else putString("pdfOrientation:$bookId", orientation.name)
         }.apply()
     }
@@ -146,6 +148,7 @@ class ReaderPrefs(context: Context) {
             .putBoolean("hideSystemBars", next.hideSystemBars)
             .putString("pageTurn", next.pageTurn.name)
             .putBoolean("scroll", next.scroll)
+            .putString("epubOrientation", next.epubOrientation.name)
             .putBoolean("cameraBar", next.cameraBar)
             .putInt("cornerRadius", next.cornerRadius ?: -1)
             .putBoolean("showPercent", next.showPercent)
@@ -164,6 +167,7 @@ class ReaderPrefs(context: Context) {
         hideSystemBars = sp.getBoolean("hideSystemBars", false),
         pageTurn = enumOr(sp.getString("pageTurn", null), PageTurn.EINK),
         scroll = sp.getBoolean("scroll", false),
+        epubOrientation = enumOr(sp.getString("epubOrientation", null), ScreenOrientation.AUTO),
         cameraBar = sp.getBoolean("cameraBar", true),
         cornerRadius = sp.getInt("cornerRadius", -1).takeIf { it >= 0 },
         showPercent = sp.getBoolean("showPercent", false),

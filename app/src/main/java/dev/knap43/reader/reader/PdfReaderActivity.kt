@@ -120,7 +120,7 @@ import androidx.lifecycle.viewModelScope
 import dev.knap43.reader.data.Book
 import dev.knap43.reader.data.Bookmark
 import dev.knap43.reader.data.Highlight
-import dev.knap43.reader.data.PdfOrientation
+import dev.knap43.reader.data.ScreenOrientation
 import dev.knap43.reader.data.PdfRange
 import dev.knap43.reader.readerApp
 import dev.knap43.reader.ui.theme.AppTheme
@@ -200,7 +200,7 @@ class PdfViewModel(app: Application) : AndroidViewModel(app) {
 class PdfReaderActivity : ComponentActivity() {
 
     private val vm: PdfViewModel by viewModels()
-    private var orientation by mutableStateOf(PdfOrientation.AUTO)
+    private var orientation by mutableStateOf(ScreenOrientation.AUTO)
 
     /** The edges the black camera bar covers when it's switched on. */
     private var cameraBar by mutableStateOf(Insets.NONE)
@@ -454,9 +454,9 @@ class PdfReaderActivity : ComponentActivity() {
                                 leadingIcon = {
                                     Icon(
                                         when (orientation) {
-                                            PdfOrientation.AUTO -> Icons.Rounded.ScreenRotation
-                                            PdfOrientation.PORTRAIT -> Icons.Rounded.StayCurrentPortrait
-                                            PdfOrientation.LANDSCAPE -> Icons.Rounded.StayCurrentLandscape
+                                            ScreenOrientation.AUTO -> Icons.Rounded.ScreenRotation
+                                            ScreenOrientation.PORTRAIT -> Icons.Rounded.StayCurrentPortrait
+                                            ScreenOrientation.LANDSCAPE -> Icons.Rounded.StayCurrentLandscape
                                         },
                                         null,
                                     )
